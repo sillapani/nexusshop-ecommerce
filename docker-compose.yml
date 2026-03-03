@@ -1,0 +1,248 @@
+services:
+  # ─── Infrastructure ────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: ecommerce-postgres
+    environment:
+      POSTGRES_USER: ecomuser
+      POSTGRES_PASSWORD: ecompass
+      POSTGRES_DB: ecomdb
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - ecommerce-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ecomuser -d ecomdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mongodb:
+    image: mongo:6-jammy
+    container_name: ecommerce-mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: mongouser
+      MONGO_INITDB_ROOT_PASSWORD: mongopass
+      MONGO_INITDB_DATABASE: ecomproducts
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - ecommerce-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: ecommerce-redis
+    command: redis-server --requirepass redispass --appendonly yes
+    volumes:
+      - redis_data:/data
+    networks:
+      - ecommerce-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "redispass", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    container_name: ecommerce-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: rabbituser
+      RABBITMQ_DEFAULT_PASS: rabbitpass
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    ports:
+      - "15672:15672"
+    networks:
+      - ecommerce-net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # ─── Microservices ─────────────────────────────────────────────────────────
+  auth-service:
+    build:
+      context: ./services/auth-service
+    container_name: ecommerce-auth
+    environment:
+      PORT: 3001
+      DATABASE_URL: postgresql://ecomuser:ecompass@postgres:5432/ecomdb
+      REDIS_URL: redis://:redispass@redis:6379
+      RABBITMQ_URL: amqp://rabbituser:rabbitpass@rabbitmq:5672
+      JWT_SECRET: super_secret_jwt_key_change_in_production
+      JWT_REFRESH_SECRET: super_secret_refresh_key_change_in_production
+      JWT_EXPIRES_IN: 15m
+      JWT_REFRESH_EXPIRES_IN: 7d
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+    restart: unless-stopped
+
+  product-service:
+    build:
+      context: ./services/product-service
+    container_name: ecommerce-products
+    environment:
+      PORT: 3002
+      MONGODB_URL: mongodb://mongouser:mongopass@mongodb:27017/ecomproducts?authSource=admin
+      REDIS_URL: redis://:redispass@redis:6379
+      RABBITMQ_URL: amqp://rabbituser:rabbitpass@rabbitmq:5672
+      NODE_ENV: production
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+    restart: unless-stopped
+
+  cart-service:
+    build:
+      context: ./services/cart-service
+    container_name: ecommerce-cart
+    environment:
+      PORT: 3003
+      MONGODB_URL: mongodb://mongouser:mongopass@mongodb:27017/ecomcart?authSource=admin
+      REDIS_URL: redis://:redispass@redis:6379
+      RABBITMQ_URL: amqp://rabbituser:rabbitpass@rabbitmq:5672
+      PRODUCT_SERVICE_URL: http://product-service:3002
+      NODE_ENV: production
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+    restart: unless-stopped
+
+  order-service:
+    build:
+      context: ./services/order-service
+    container_name: ecommerce-orders
+    environment:
+      PORT: 3004
+      DATABASE_URL: postgresql://ecomuser:ecompass@postgres:5432/ecomdb
+      REDIS_URL: redis://:redispass@redis:6379
+      RABBITMQ_URL: amqp://rabbituser:rabbitpass@rabbitmq:5672
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+    restart: unless-stopped
+
+  payment-service:
+    build:
+      context: ./services/payment-service
+    container_name: ecommerce-payment
+    environment:
+      PORT: 3005
+      DATABASE_URL: postgresql://ecomuser:ecompass@postgres:5432/ecomdb
+      RABBITMQ_URL: amqp://rabbituser:rabbitpass@rabbitmq:5672
+      REDIS_URL: redis://:redispass@redis:6379
+      PAYMENT_SUCCESS_RATE: "0.95"
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: ./services/notification-service
+    container_name: ecommerce-notifications
+    environment:
+      PORT: 3006
+      RABBITMQ_URL: amqp://rabbituser:rabbitpass@rabbitmq:5672
+      REDIS_URL: redis://:redispass@redis:6379
+      FROM_EMAIL: noreply@nexusshop.com
+      NODE_ENV: production
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+    container_name: ecommerce-gateway
+    environment:
+      PORT: 3000
+      AUTH_SERVICE_URL: http://auth-service:3001
+      PRODUCT_SERVICE_URL: http://product-service:3002
+      CART_SERVICE_URL: http://cart-service:3003
+      ORDER_SERVICE_URL: http://order-service:3004
+      PAYMENT_SERVICE_URL: http://payment-service:3005
+      REDIS_URL: redis://:redispass@redis:6379
+      JWT_SECRET: super_secret_jwt_key_change_in_production
+      NODE_ENV: production
+    depends_on:
+      - auth-service
+      - product-service
+      - cart-service
+      - order-service
+      - payment-service
+    networks:
+      - ecommerce-net
+    restart: unless-stopped
+
+  # ─── Frontend ──────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+    container_name: ecommerce-frontend
+    networks:
+      - ecommerce-net
+    depends_on:
+      - api-gateway
+
+  # ─── Nginx ─────────────────────────────────────────────────────────────────
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: ecommerce-nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - frontend
+      - api-gateway
+    networks:
+      - ecommerce-net
+    restart: unless-stopped
+
+networks:
+  ecommerce-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  mongo_data:
+  redis_data:
+  rabbitmq_data:

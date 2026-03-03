@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'DM Sans', sans-serif;
+    background-color: #0a0e1a;
+    color: #f9fafb;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: #111827; }
+  ::-webkit-scrollbar-thumb { background: #374151; border-radius: 3px; }
+}
+
+@layer components {
+  .btn-primary {
+    @apply bg-brand-500 hover:bg-brand-600 text-white font-medium px-6 py-2.5 rounded-lg transition-all duration-200 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-secondary {
+    @apply bg-dark-700 hover:bg-dark-600 text-white font-medium px-6 py-2.5 rounded-lg transition-all duration-200 border border-dark-600 hover:border-brand-500/50;
+  }
+  .btn-ghost {
+    @apply text-gray-400 hover:text-white hover:bg-dark-700 px-4 py-2 rounded-lg transition-all duration-200;
+  }
+  .card {
+    @apply bg-dark-800 border border-dark-700 rounded-xl overflow-hidden;
+  }
+  .input {
+    @apply w-full bg-dark-700 border border-dark-600 text-white placeholder-gray-500 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-brand-500/50 focus:border-brand-500 transition-all duration-200;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium;
+  }
+}
